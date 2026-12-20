@@ -4,23 +4,25 @@
   var STORAGE_KEY = "portfolioDraft";            // read by main.js in the preview frame
   var VERSION_KEY = "portfolioDraftVersion";     // published version the draft started from
   var UNCHANGED = "unchanged";
+  // In the order they appear on the website. "page" is the element id in index.html.
   var SECTIONS = [
-    { id: "overview", label: "Overview", title: "Your portfolio", description: "Update the details visitors see first, then move through each section of the site." },
-    { id: "about", label: "About", title: "About and background", description: "Shape the biography, education, training, and academic appointments." },
-    { id: "research", label: "Research", title: "Research", description: "Edit research themes, fieldwork languages, and selected projects." },
-    { id: "publications", label: "Publications", title: "Publications", description: "Search, update, add, and remove entries from the publication list." },
-    { id: "teaching", label: "Teaching", title: "Teaching", description: "Update the teaching statement and the areas taught." },
-    { id: "contact", label: "Contact", title: "Contact and profiles", description: "Keep contact details and academic profile links current." },
-    { id: "appearance", label: "Appearance", title: "Appearance and layout", description: "Adjust the portrait, colors, section names, navigation, and which sections are visible." }
+    { id: "home", label: "Top of the page", description: "Your name, photo and introduction. Visitors see this first." },
+    { id: "about", label: "About", page: "about", description: "Your biography, education, training and positions." },
+    { id: "research", label: "Research", page: "research", description: "The research topics you work on." },
+    { id: "fieldwork", label: "Fieldwork and languages", page: "fieldwork", description: "The languages you have worked on, in groups." },
+    { id: "projects", label: "Projects", page: "projects", description: "Your selected projects." },
+    { id: "publications", label: "Publications", page: "publications", description: "Books, articles, reports and conference papers. The newest year is always shown first." },
+    { id: "teaching", label: "Teaching", page: "teaching", description: "What you teach and supervise." },
+    { id: "contact", label: "Contact", page: "contact", description: "How people can reach you." },
+    { id: "settings", label: "Colours and settings", description: "Colours, menu, footer and other things you will rarely need to change." }
   ];
-  var SECTION_IDS = ["about", "research", "fieldwork", "projects", "publications", "teaching", "contact"];
   var original = null;   // content as currently published
   var version = "";      // identifies the published content on the server
   var state = null;      // content being edited
   var started = false;
   var liveCheck = 0;
-  var activeSection = "overview";
-  var activePublication = 0;
+  var activeSection = "home";
+  var openRows = {};     // list path -> index of the entry that is unfolded
   var publicationQuery = "";
   var undoStack = [];
   var fieldCounter = 0;
@@ -65,15 +67,16 @@
     undoStack.push(clone(state));
     if (undoStack.length > 25) undoStack.shift();
     $("#undoButton").disabled = false;
+    $("#toast").hidden = true;
   }
 
   function saveDraft() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
       localStorage.setItem(VERSION_KEY, isChanged() ? version : UNCHANGED);
-      setStatus(isChanged() ? "Not published yet" : "No changes to publish");
+      setStatus(isChanged() ? "You have changes that are not on the website yet" : "The website is up to date");
     } catch (error) {
-      setStatus("Browser storage is full; publish or export a backup", true);
+      setStatus("This browser cannot keep your changes. Publish them before you leave.", true);
     }
     refreshToolbar();
   }
@@ -83,6 +86,7 @@
   function setStatus(text, isError) {
     var status = $("#saveStatus");
     status.classList.toggle("is-error", Boolean(isError));
+    status.classList.toggle("is-waiting", !isError && isChanged());
     status.lastElementChild.textContent = text;
   }
 
@@ -91,7 +95,6 @@
     $("#publishButton").disabled = !changed;
     $("#discardButton").disabled = !changed;
     $("#undoButton").disabled = !undoStack.length;
-    $("#adminName").textContent = state.name || "Website editor";
   }
 
   function queuePreview() {
@@ -101,24 +104,76 @@
       var scroll = 0;
       try { scroll = frame.contentWindow.scrollY; } catch (error) { /* not loaded yet */ }
       frame.onload = function () {
+        connectPreview(frame.contentDocument);
         frame.contentWindow.scrollTo({ top: scroll, behavior: "instant" });
       };
       frame.src = "index.html?draftPreview=" + Date.now();
     }, 350);
   }
 
-  function heading(container, id) {
-    var item = SECTIONS.find(function (section) { return section.id === id; });
-    var header = make("header", "editor-heading");
-    var eyebrow = make("p", "editor-heading__eyebrow", "SITE CONTENT / " + item.label);
-    var title = make("h1", "", item.title);
-    var description = make("p", "", item.description);
-    header.append(eyebrow, title, description);
-    container.appendChild(header);
+  // Clicking a part of the preview opens the form for it.
+  function connectPreview(page) {
+    var style = page.createElement("style");
+    style.textContent = "main section, footer { cursor: pointer } main section:hover, footer:hover { outline: 3px dashed #a24b37; outline-offset: -5px }";
+    page.head.appendChild(style);
+    page.addEventListener("click", function (event) {
+      var link = event.target.closest("a");
+      if (link) event.preventDefault();
+      if (event.target.closest("button")) return; // filters and menus keep working
+      var target = link && link.closest("header, footer") ? (link.getAttribute("href") || "").slice(1) : "";
+      var part = event.target.closest("main section, footer, header");
+      if (!part) return;
+      var id = SECTIONS.some(function (section) { return section.page === (target || part.id); }) ? target || part.id
+        : part.tagName === "FOOTER" ? "settings" : "home";
+      openSection(id, Boolean(target));
+    });
   }
 
-  function subhead(container, text) { container.appendChild(make("h2", "editor-subhead", text)); }
-  function rule(container) { container.appendChild(make("hr", "section-rule")); }
+  function openSection(id, movePreview) {
+    activeSection = id;
+    renderNav();
+    renderEditor();
+    $("#editorPane").scrollTop = 0;
+    if (!movePreview) return;
+    var page = $("#sitePreview").contentDocument;
+    var section = currentSection();
+    if (!page) return;
+    if (section.page) page.getElementById(section.page).scrollIntoView({ behavior: "instant" });
+    else $("#sitePreview").contentWindow.scrollTo({ top: id === "settings" ? page.body.scrollHeight : 0, behavior: "instant" });
+  }
+
+  function currentSection() {
+    return SECTIONS.find(function (section) { return section.id === activeSection; });
+  }
+
+  function heading(container) {
+    var item = currentSection();
+    var header = make("header", "editor-heading");
+    header.append(make("h1", "", item.label), make("p", "", item.description));
+    container.appendChild(header);
+    if (!item.page) return;
+    var visible = field(container, "Show this part on the website", state.visibility[item.page] !== false, {
+      type: "checkbox", onChange: function (value) { setPath("visibility." + item.page, value); renderNav(); }
+    });
+    visible.classList.add("section-switch");
+    textField(makeFieldGrid(container), "Heading", "sectionTitles." + item.page);
+  }
+
+  function subhead(container, text, help) {
+    container.appendChild(make("h2", "editor-subhead", text));
+    if (help) container.appendChild(make("p", "editor-help", help));
+  }
+
+  function textField(grid, label, path, options) {
+    return field(grid, label, getPath(path), Object.assign({
+      wide: true, onChange: function (value) { setPath(path, value); }
+    }, options));
+  }
+
+  function showToast(text) {
+    $("#toastText").textContent = text;
+    $("#toast").hidden = false;
+  }
 
   function field(container, label, value, options) {
     options = options || {};
@@ -139,11 +194,9 @@
     var controlId = "adminField" + (++fieldCounter);
     var labelElement = make("label", "admin-field__label", label);
     labelElement.htmlFor = controlId;
-    if (options.hint) labelElement.appendChild(make("span", "admin-field__hint", options.hint));
     var control;
     if (options.type === "textarea") {
       control = document.createElement("textarea");
-      if (options.long) control.classList.add("admin-field__textarea--long");
     } else if (options.type === "select") {
       control = document.createElement("select");
       options.options.forEach(function (option) {
@@ -160,44 +213,27 @@
     if (options.placeholder) control.placeholder = options.placeholder;
     if (options.min != null) control.min = options.min;
     if (options.step != null) control.step = options.step;
-    if (options.type === "color") control.setAttribute("aria-label", label);
     control.addEventListener("input", checkpoint, { once: true });
     control.addEventListener("input", function () {
       var next = options.type === "number" ? Number(control.value) : control.value;
       options.onChange(next);
     });
-    wrap.append(labelElement, control);
+    if (options.type === "url") control.addEventListener("change", function () {
+      // "www.example.com" would otherwise become a broken link
+      var address = control.value.trim();
+      if (address && !/^[a-z][a-z0-9+.-]*:/i.test(address)) address = "https://" + address;
+      if (address !== control.value) { control.value = address; options.onChange(address); }
+    });
+    wrap.appendChild(labelElement);
+    if (options.help) {
+      var help = make("span", "admin-field__help", options.help);
+      help.id = controlId + "Help";
+      control.setAttribute("aria-describedby", help.id);
+      wrap.appendChild(help);
+    }
+    wrap.appendChild(control);
     container.appendChild(wrap);
     return wrap;
-  }
-
-  function colorField(container, label, path) {
-    var wrap = make("div", "admin-field");
-    var pickerId = "adminColor" + (++fieldCounter);
-    var labelElement = make("label", "admin-field__label", label);
-    labelElement.htmlFor = pickerId;
-    var controls = make("div", "color-control");
-    var picker = document.createElement("input");
-    picker.type = "color";
-    picker.id = pickerId;
-    var text = document.createElement("input");
-    text.type = "text";
-    text.value = getPath(path) || "#000000";
-    picker.value = /^#[0-9a-f]{6}$/i.test(text.value) ? text.value : "#000000";
-    picker.setAttribute("aria-label", label + " color picker");
-    text.setAttribute("aria-label", label + " hex value");
-    picker.addEventListener("input", checkpoint, { once: true });
-    text.addEventListener("input", checkpoint, { once: true });
-    picker.addEventListener("input", function () { text.value = picker.value; setPath(path, picker.value); });
-    text.addEventListener("input", function () {
-      if (/^#[0-9a-f]{6}$/i.test(text.value)) {
-        picker.value = text.value;
-        setPath(path, text.value);
-      }
-    });
-    controls.append(picker, text);
-    wrap.append(labelElement, controls);
-    container.appendChild(wrap);
   }
 
   function makeFieldGrid(parent) {
@@ -206,438 +242,435 @@
     return grid;
   }
 
-  function objectList(parent, path, fields, defaults, options) {
-    options = options || {};
-    var items = getPath(path) || [];
-    var list = make("div", "repeat-list");
-    items.forEach(function (item, index) {
-      var row = make("div", "repeat-row");
-      var top = make("div", "repeat-row__head");
-      var first = fields[0];
-      top.appendChild(make("span", "repeat-row__title", (index + 1) + " / " + (item[first.key] || first.label)));
-      addRowAction(top, "↑", "Move up", index, path, -1, items.length);
-      addRowAction(top, "↓", "Move down", index, path, 1, items.length);
-      addRowAction(top, "×", "Remove", index, path, 0, items.length, true);
-      row.appendChild(top);
-      var grid = makeFieldGrid(row);
-      fields.forEach(function (config) {
-        var fieldPath = path + "." + index + "." + config.key;
-        var wrapper = field(grid, config.label, item[config.key], {
-          type: config.type,
-          options: config.options,
-          wide: config.wide,
-          long: config.long,
-          onChange: function (value) { setPath(fieldPath, value); }
-        });
-        if (config.type === "checkbox") wrapper.classList.toggle("admin-field--wide", Boolean(config.wide));
-      });
-      list.appendChild(row);
-    });
-    if (!items.length) list.appendChild(make("p", "empty-state", options.empty || "No entries yet."));
-    parent.appendChild(list);
-    var add = make("button", "add-row", "+  " + (options.addLabel || "Add entry"));
-    add.type = "button";
-    add.addEventListener("click", function () {
-      checkpoint();
-      var next = (getPath(path) || []).slice();
-      next.push(clone(defaults));
-      setPath(path, next);
-      renderEditor();
-    });
-    parent.appendChild(add);
-  }
-
-  function addRowAction(parent, symbol, label, index, path, direction, length, remove) {
-    var button = make("button", "row-action" + (remove ? " row-action--delete" : ""), symbol);
-    button.type = "button";
-    button.title = label;
-    button.setAttribute("aria-label", label + " entry " + (index + 1));
-    button.disabled = !remove && (direction < 0 ? index === 0 : index === length - 1);
-    button.addEventListener("click", function () {
-      checkpoint();
-      var items = (getPath(path) || []).slice();
-      if (remove) items.splice(index, 1);
-      else {
-        var target = index + direction;
-        var displaced = items[target];
-        items[target] = items[index];
-        items[index] = displaced;
-      }
-      setPath(path, items);
-      renderEditor();
-    });
-    parent.appendChild(button);
-  }
-
-  function stringList(parent, path, label, options) {
-    options = options || {};
-    var items = getPath(path) || [];
-    var list = make("div", "repeat-list");
-    items.forEach(function (value, index) {
-      var row = make("div", "repeat-row repeat-row--compact");
-      var top = make("div", "repeat-row__head");
-      top.appendChild(make("span", "repeat-row__title", label + " " + (index + 1)));
-      addRowAction(top, "↑", "Move up", index, path, -1, items.length);
-      addRowAction(top, "↓", "Move down", index, path, 1, items.length);
-      addRowAction(top, "×", "Remove", index, path, 0, items.length, true);
-      row.appendChild(top);
-      var control = document.createElement(options.multiline ? "textarea" : "input");
-      if (!options.multiline) control.type = "text";
-      control.value = value;
-      if (options.multiline) control.classList.add("admin-field__textarea--long");
-      control.setAttribute("aria-label", label + " " + (index + 1));
-      control.addEventListener("input", checkpoint, { once: true });
-      control.addEventListener("input", function () {
-        var next = (getPath(path) || []).slice();
-        next[index] = control.value;
-        setPath(path, next);
-      });
-      row.appendChild(control);
-      list.appendChild(row);
-    });
-    if (!items.length) list.appendChild(make("p", "empty-state", options.empty || "No entries yet."));
-    parent.appendChild(list);
-    var add = make("button", "add-row", "+  Add " + label.toLowerCase());
-    add.type = "button";
-    add.addEventListener("click", function () {
-      checkpoint();
-      setPath(path, (getPath(path) || []).concat([""]));
-      renderEditor();
-    });
-    parent.appendChild(add);
-  }
-
-  function renderOverview(container) {
-    var strip = make("div", "summary-strip");
-    [
-      [String((state.publications || []).length), "Publications"],
-      [String((state.languageGroups || []).reduce(function (sum, group) { return sum + group.items.length; }, 0)), "Languages"],
-      [String((state.projects || []).length), "Projects"]
-    ].forEach(function (item) {
-      var block = make("div", "summary-strip__item");
-      block.append(make("span", "summary-strip__value", item[0]), make("span", "summary-strip__label", item[1]));
-      strip.appendChild(block);
-    });
-    container.appendChild(strip);
-    var grid = makeFieldGrid(container);
-    field(grid, "Name", state.name, { onChange: function (value) { setPath("name", value); } });
-    field(grid, "Professional role", state.role, { onChange: function (value) { setPath("role", value); } });
-    field(grid, "Name in Devanagari", state.nameDevanagari, { onChange: function (value) { setPath("nameDevanagari", value); } });
-    field(grid, "Google Scholar URL", state.scholarUrl, { type: "url", wide: true, onChange: function (value) { setPath("scholarUrl", value); } });
-    field(grid, "Introduction", state.tagline, { type: "textarea", wide: true, onChange: function (value) { setPath("tagline", value); } });
-    subhead(container, "Research profile at a glance");
-    objectList(container, "metrics", [
-      { key: "value", label: "Value" }, { key: "label", label: "Label" }
-    ], { value: "", label: "" }, { addLabel: "Add statistic" });
-    var note = makeFieldGrid(container);
-    field(note, "Note below statistics", state.metricsNote, { wide: true, onChange: function (value) { setPath("metricsNote", value); } });
-  }
-
-  function renderAbout(container) {
-    subhead(container, "Biography");
-    stringList(container, "about", "Paragraph", { multiline: true });
-    rule(container);
-    subhead(container, "Education");
-    objectList(container, "education", [
-      { key: "title", label: "Degree" }, { key: "org", label: "Institution" }, { key: "year", label: "Year" }
-    ], { title: "", org: "", year: "" }, { addLabel: "Add qualification" });
-    rule(container);
-    subhead(container, "Training and field methods");
-    objectList(container, "training", [
-      { key: "title", label: "Training" }, { key: "org", label: "Institution" }, { key: "year", label: "Year" }
-    ], { title: "", org: "", year: "" }, { addLabel: "Add training" });
-    rule(container);
-    subhead(container, "Academic appointments");
-    objectList(container, "appointments", [
-      { key: "title", label: "Position" }, { key: "org", label: "Institution" }, { key: "year", label: "Dates" }
-    ], { title: "", org: "", year: "" }, { addLabel: "Add appointment" });
-  }
-
-  function renderResearch(container) {
-    subhead(container, "Research themes");
-    objectList(container, "research", [
-      { key: "title", label: "Theme" }, { key: "body", label: "Description", type: "textarea", wide: true }
-    ], { title: "", body: "" }, { addLabel: "Add research theme" });
-    rule(container);
-    subhead(container, "Fieldwork introduction");
-    var intro = makeFieldGrid(container);
-    field(intro, "Short introduction", state.fieldworkIntro, { type: "textarea", wide: true, onChange: function (value) { setPath("fieldworkIntro", value); } });
-    rule(container);
-    subhead(container, "Languages and language groups");
-    var groups = state.languageGroups || [];
-    groups.forEach(function (group, index) {
-      var block = make("section", "repeat-row");
-      var top = make("div", "repeat-row__head");
-      top.appendChild(make("span", "repeat-row__title", "LANGUAGE GROUP " + (index + 1)));
-      addRowAction(top, "↑", "Move up", index, "languageGroups", -1, groups.length);
-      addRowAction(top, "↓", "Move down", index, "languageGroups", 1, groups.length);
-      addRowAction(top, "×", "Remove", index, "languageGroups", 0, groups.length, true);
-      block.appendChild(top);
-      var labelGrid = makeFieldGrid(block);
-      field(labelGrid, "Group name", group.label, { wide: true, onChange: function (value) { setPath("languageGroups." + index + ".label", value); } });
-      objectList(block, "languageGroups." + index + ".items", [
-        { key: "name", label: "Language" }, { key: "note", label: "Work", type: "textarea", wide: true }
-      ], { name: "", note: "" }, { addLabel: "Add language" });
-      container.appendChild(block);
-    });
-    var addGroup = make("button", "add-row", "+  Add language group");
-    addGroup.type = "button";
-    addGroup.addEventListener("click", function () {
-      checkpoint();
-      setPath("languageGroups", (state.languageGroups || []).concat([{ label: "", items: [] }]));
-      renderEditor();
-    });
-    container.appendChild(addGroup);
-    rule(container);
-    subhead(container, "Selected projects");
-    objectList(container, "projects", [
-      { key: "years", label: "Years" }, { key: "title", label: "Project title" },
-      { key: "org", label: "Institution or collaborators", type: "textarea", wide: true },
-      { key: "body", label: "Description", type: "textarea", wide: true }
-    ], { years: "", title: "", org: "", body: "" }, { addLabel: "Add project" });
-  }
-
-  function renderPublications(container) {
-    var toolbar = make("div", "publication-toolbar");
-    toolbar.appendChild(make("p", "editor-help", (state.publications || []).length + " entries in the public list"));
-    var add = make("button", "add-row", "+ Add publication");
-    add.type = "button";
-    add.addEventListener("click", function () {
-      checkpoint();
-      state.publications.unshift({ year: new Date().getFullYear(), type: "article", title: "", authors: "", venue: "", cites: 0, featured: false, url: "" });
-      activePublication = 0;
-      publicationQuery = "";
-      saveDraft();
-      renderEditor();
-    });
-    toolbar.appendChild(add);
-    container.appendChild(toolbar);
-
-    var columns = make("div", "editor-publications");
-    var index = make("div", "publication-index");
-    var search = document.createElement("input");
-    search.type = "search";
-    search.placeholder = "Find a publication";
-    search.value = publicationQuery;
-    search.setAttribute("aria-label", "Search publications");
-    index.appendChild(search);
-    var count = make("p", "publication-index__count");
-    index.appendChild(count);
-    var list = make("div", "publication-index__list");
-    index.appendChild(list);
-    var detail = make("div", "publication-detail");
-    columns.append(index, detail);
-    container.appendChild(columns);
-
-    function drawIndex() {
-      list.innerHTML = "";
-      var entries = state.publications || [];
-      var matching = entries.map(function (item, itemIndex) { return { item: item, index: itemIndex }; })
-        .filter(function (entry) { return (entry.item.title + " " + entry.item.authors + " " + entry.item.year).toLowerCase().indexOf(publicationQuery.toLowerCase()) >= 0; });
-      count.textContent = matching.length + " MATCHING";
-      matching.forEach(function (entry) {
-        var button = make("button", "publication-choice" + (entry.index === activePublication ? " is-active" : ""));
-        button.type = "button";
-        button.append(make("span", "publication-choice__year", String(entry.item.year || "No year")), make("span", "publication-choice__title", entry.item.title || "Untitled publication"));
-        button.addEventListener("click", function () { activePublication = entry.index; drawIndex(); drawDetail(); });
-        list.appendChild(button);
-      });
-      if (!matching.length) list.appendChild(make("p", "empty-state", "No matching publications."));
-    }
-
-    function drawDetail() {
-      detail.innerHTML = "";
-      var entry = (state.publications || [])[activePublication];
-      if (!entry) { detail.appendChild(make("p", "empty-state", "Select a publication to edit.")); return; }
-      var grid = makeFieldGrid(detail);
-      var fields = [
-        { key: "year", label: "Year", type: "number" },
-        { key: "type", label: "Type", type: "select", options: [
-          { value: "book", label: "Book / dictionary" }, { value: "article", label: "Article / chapter" },
-          { value: "report", label: "Report / survey" }, { value: "conference", label: "Conference paper" }
-        ] },
-        { key: "title", label: "Title", type: "textarea", wide: true },
-        { key: "authors", label: "Authors", type: "textarea", wide: true },
-        { key: "venue", label: "Journal, publisher, or venue", type: "textarea", wide: true },
-        { key: "url", label: "Publication link", type: "url", wide: true },
-        { key: "cites", label: "Citations", type: "number" },
-        { key: "featured", label: "Show in selected publications", type: "checkbox", wide: true }
-      ];
-      fields.forEach(function (config) {
-        field(grid, config.label, entry[config.key], {
-          type: config.type, options: config.options, wide: config.wide,
-          onChange: function (value) { setPath("publications." + activePublication + "." + config.key, value); }
-        });
-      });
-      var remove = make("button", "publication-delete", "Remove this publication");
-      remove.type = "button";
-      remove.addEventListener("click", function () {
+  // "Move up", "Move down" and "Delete" for one entry of a list.
+  function rowButtons(path, index, getName) {
+    var bar = make("div", "row__buttons");
+    var length = getPath(path).length;
+    function add(text, disabled, className, change) {
+      var button = make("button", "button button--small" + className, text);
+      button.type = "button";
+      button.disabled = disabled;
+      button.setAttribute("aria-label", text + ": " + getName());
+      button.addEventListener("click", function () {
         checkpoint();
-        state.publications.splice(activePublication, 1);
-        activePublication = Math.max(0, activePublication - 1);
-        saveDraft();
+        var items = getPath(path).slice();
+        change(items);
+        setPath(path, items);
+        renderNav();
         renderEditor();
       });
-      detail.appendChild(remove);
+      bar.appendChild(button);
     }
-
-    search.addEventListener("input", function () { publicationQuery = search.value; drawIndex(); });
-    drawIndex();
-    drawDetail();
+    function move(step) {
+      return function (items) {
+        items.splice(index + step, 0, items.splice(index, 1)[0]);
+        if (openRows[path] === index) openRows[path] = index + step;
+      };
+    }
+    if (path !== "publications") { // always sorted by year on the website
+      add("Move up", index === 0, "", move(-1));
+      add("Move down", index === length - 1, "", move(1));
+    }
+    add("Delete", false, " button--delete", function (items) {
+      var name = getName();
+      items.splice(index, 1);
+      delete openRows[path];
+      window.setTimeout(function () { showToast("Deleted: " + name); });
+    });
+    return bar;
   }
 
-  function renderTeaching(container) {
-    subhead(container, "Teaching and supervision");
+  // One foldable entry. fill(body, setTitle) builds the form when it is open.
+  function foldRow(list, path, index, title, subtitle, fill) {
+    var open = openRows[path] === index;
+    var row = make("div", "row" + (open ? " is-open" : ""));
+    var toggle = make("button", "row__toggle");
+    toggle.type = "button";
+    toggle.setAttribute("aria-expanded", String(open));
+    var text = make("span", "row__text");
+    var titleNode = make("span", "row__title", title || "(empty)");
+    text.appendChild(titleNode);
+    if (subtitle && !open) text.appendChild(make("span", "row__subtitle", subtitle));
+    toggle.append(text, make("span", "row__action", open ? "Close" : "Edit"));
+    toggle.addEventListener("click", function () {
+      if (open) delete openRows[path]; else openRows[path] = index;
+      renderEditor();
+    });
+    row.appendChild(toggle);
+    if (open) {
+      var body = make("div", "row__body");
+      fill(body, function (value) { title = value; titleNode.textContent = value || "(empty)"; });
+      body.appendChild(rowButtons(path, index, function () { return title || "empty entry"; }));
+      row.appendChild(body);
+    }
+    list.appendChild(row);
+  }
+
+  function addButton(parent, text, path, value) {
+    var add = make("button", "button button--add", "+ " + text);
+    add.type = "button";
+    add.addEventListener("click", function () {
+      checkpoint();
+      var items = getPath(path) || [];
+      setPath(path, items.concat([clone(value)]));
+      openRows[path] = items.length;
+      renderNav();
+      renderEditor();
+      // put the cursor in the new entry
+      var lists = Array.prototype.filter.call(document.querySelectorAll("[data-list]"), function (list) { return list.dataset.list === path; });
+      var control = lists.length && lists[0].lastElementChild.querySelector("input, textarea");
+      if (control) control.focus();
+    });
+    parent.appendChild(add);
+  }
+
+  function makeRows(parent, path) {
+    var list = make("div", "rows");
+    list.dataset.list = path;
+    parent.appendChild(list);
+    if (!(getPath(path) || []).length) list.appendChild(make("p", "empty-state", "Nothing here yet."));
+    return list;
+  }
+
+  // fields[0] is the title shown when the entry is folded.
+  function objectList(parent, path, addText, fields, subtitleKey) {
+    var list = makeRows(parent, path);
+    (getPath(path) || []).forEach(function (item, index) {
+      foldRow(list, path, index, item[fields[0].key], item[subtitleKey || fields[1].key], function (body, setTitle) {
+        var grid = makeFieldGrid(body);
+        fields.forEach(function (config, position) {
+          textField(grid, config.label, path + "." + index + "." + config.key, {
+            type: config.type, options: config.options, help: config.help, wide: !config.half,
+            onChange: function (value) {
+              setPath(path + "." + index + "." + config.key, value);
+              if (position === 0) setTitle(value);
+            }
+          });
+        });
+      });
+    });
+    var empty = {};
+    fields.forEach(function (config) { empty[config.key] = config.options ? config.options[0].value : ""; });
+    addButton(parent, addText, path, empty);
+  }
+
+  function stringList(parent, path, label, addText, multiline) {
+    var list = makeRows(parent, path);
+    (getPath(path) || []).forEach(function (value, index) {
+      var row = make("div", "list-row" + (multiline ? "" : " list-row--line"));
+      var control = make(multiline ? "textarea" : "input", "list-input");
+      control.value = value;
+      control.setAttribute("aria-label", label + " " + (index + 1));
+      control.addEventListener("input", checkpoint, { once: true });
+      control.addEventListener("input", function () { setPath(path + "." + index, control.value); });
+      row.append(control, rowButtons(path, index, function () { return label + " " + (index + 1); }));
+      list.appendChild(row);
+    });
+    addButton(parent, addText, path, "");
+  }
+
+  function renderHome(container) {
+    var steps = make("ol", "steps");
+    ["Choose a part from the list, or click it in the preview.",
+      "Change the text. Only you can see it for now.",
+      "Press “Publish to website” when you are happy with it."
+    ].forEach(function (text) { steps.appendChild(make("li", "", text)); });
+    container.appendChild(steps);
+
+    renderPhoto(container);
+    subhead(container, "Name and introduction");
     var grid = makeFieldGrid(container);
-    field(grid, "Teaching statement", state.teaching, { type: "textarea", long: true, wide: true, onChange: function (value) { setPath("teaching", value); } });
-    rule(container);
-    subhead(container, "Areas taught");
-    stringList(container, "teachingAreas", "Teaching area");
+    textField(grid, "Your name", "name");
+    textField(grid, "Your name in Nepali", "nameDevanagari", { help: "Leave empty to hide it." });
+    textField(grid, "What you do", "role", { help: "The short line shown next to your name." });
+    textField(grid, "Introduction", "tagline", { type: "textarea", help: "One or two sentences." });
+    textField(grid, "Google Scholar link", "scholarUrl", { type: "url", help: "Opens when someone presses the Google Scholar button." });
+
+    subhead(container, "Numbers about your work", "The row of large numbers, such as citations and h-index.");
+    field(container, "Show these numbers on the website", state.visibility.metrics !== false, {
+      type: "checkbox", onChange: function (value) { setPath("visibility.metrics", value); }
+    }).classList.add("section-switch");
+    objectList(container, "metrics", "Add a number", [
+      { key: "label", label: "What it counts", help: "For example: Citations" }, { key: "value", label: "Number", help: "For example: 299 or 20+" }
+    ]);
+    container.appendChild(make("br"));
+    textField(makeFieldGrid(container), "Small note under the numbers", "metricsNote");
   }
 
-  function renderContact(container) {
-    subhead(container, "Contact details");
-    var grid = makeFieldGrid(container);
-    field(grid, "Email address", state.contact.email, { type: "email", wide: true, onChange: function (value) { setPath("contact.email", value); } });
-    subhead(container, "Postal address");
-    stringList(container, "contact.address", "Address line");
-    rule(container);
-    subhead(container, "Profiles and external links");
-    objectList(container, "contact.links", [
-      { key: "label", label: "Link name" }, { key: "url", label: "URL", type: "url", wide: true }
-    ], { label: "", url: "" }, { addLabel: "Add profile link" });
-  }
-
-  function renderAppearance(container) {
-    subhead(container, "Portrait photo");
-    var upload = make("div", "upload-control");
-    var current = make("img", "upload-control__preview");
-    current.alt = "Current portfolio portrait preview";
+  function renderPhoto(container) {
+    subhead(container, "Your photo");
+    var box = make("div", "photo");
+    var current = make("img");
+    current.alt = "Your current photo";
     current.src = state.portraitUrl || "";
-    var file = document.createElement("input");
+    var side = make("div");
+    var choose = make("button", "button", "Choose a new photo");
+    choose.type = "button";
+    var note = make("p", "", "A square photo looks best. Use a JPG or PNG file.");
+    var file = make("input");
     file.type = "file";
     file.accept = "image/*";
-    file.setAttribute("aria-label", "Choose a new portrait image");
-    file.addEventListener("input", checkpoint, { once: true });
+    file.hidden = true;
+    choose.addEventListener("click", function () { file.click(); });
     file.addEventListener("change", function () {
       var selected = file.files && file.files[0];
-      if (!selected || !selected.type.match(/^image\//)) return;
+      file.value = "";
+      if (!selected) return;
       var image = new Image();
+      image.onerror = function () {
+        note.className = "is-error";
+        note.textContent = "That file could not be opened. Please choose a JPG or PNG photo.";
+      };
       image.onload = function () {
-        var maxWidth = 960;
-        var scale = Math.min(1, maxWidth / image.width);
+        var scale = Math.min(1, 960 / image.width, 1440 / image.height);
         var canvas = document.createElement("canvas");
-        canvas.width = Math.round(image.width * scale);
-        canvas.height = Math.round(image.height * scale);
-        canvas.getContext("2d").drawImage(image, 0, 0, canvas.width, canvas.height);
+        canvas.width = Math.max(1, Math.round(image.width * scale));
+        canvas.height = Math.max(1, Math.round(image.height * scale));
+        var context = canvas.getContext("2d");
+        context.fillStyle = "#ffffff";
+        context.fillRect(0, 0, canvas.width, canvas.height);
+        context.drawImage(image, 0, 0, canvas.width, canvas.height);
+        URL.revokeObjectURL(image.src);
+        checkpoint();
         setPath("portraitUrl", canvas.toDataURL("image/jpeg", .84));
         current.src = state.portraitUrl;
+        note.className = "";
+        note.textContent = "New photo added. Publish to show it on the website.";
       };
       image.src = URL.createObjectURL(selected);
     });
-    upload.append(current, file);
-    container.appendChild(upload);
-    var portraitUrl = makeFieldGrid(container);
-    field(portraitUrl, "Portrait image URL", state.portraitUrl, { type: "url", wide: true, onChange: function (value) { setPath("portraitUrl", value); current.src = value; } });
-
-    rule(container);
-    subhead(container, "Color palette");
-    container.appendChild(make("p", "editor-help", "Choose colors for the portfolio's light theme. The live preview updates as you edit."));
-    var colors = makeFieldGrid(container);
-    [
-      ["Accent", "appearance.accent"], ["Accent hover", "appearance.accentHover"],
-      ["Page background", "appearance.paper"], ["Tinted section", "appearance.surface"],
-      ["Main text", "appearance.ink"], ["Body text", "appearance.inkMuted"],
-      ["Subtle text", "appearance.inkSubtle"], ["Dividers", "appearance.border"]
-    ].forEach(function (item) { colorField(colors, item[0], item[1]); });
-
-    rule(container);
-    subhead(container, "Section headings");
-    var titles = makeFieldGrid(container);
-    [
-      ["About", "about"], ["Research", "research"], ["Fieldwork", "fieldwork"],
-      ["Projects", "projects"], ["Publications", "publications"], ["Teaching", "teaching"],
-      ["Contact", "contact"], ["Education heading", "education"],
-      ["Training heading", "training"], ["Appointments heading", "appointments"]
-    ].forEach(function (item) {
-      field(titles, item[0], getPath("sectionTitles." + item[1]), {
-        onChange: function (value) { setPath("sectionTitles." + item[1], value); }
-      });
-    });
-
-    rule(container);
-    subhead(container, "Buttons and publication labels");
-    var copyGrid = makeFieldGrid(container);
-    [
-      ["Hero publications button", "viewPublications"], ["Scholar profile button", "heroScholar"],
-      ["Full publications link", "fullScholar"], ["Show all publications", "showAll"],
-      ["Show selected only", "showSelected"], ["All filter", "filterAll"],
-      ["Books filter", "filterBooks"], ["Articles filter", "filterArticles"],
-      ["Reports filter", "filterReports"], ["Conference filter", "filterConference"],
-      ["No matching publications", "noPublications"], ["Small label above publications", "publicationsEyebrow"],
-      ["Areas taught heading", "areasTaught"], ["Address heading", "address"],
-      ["Email heading", "email"], ["Profiles heading", "profiles"]
-    ].forEach(function (item) {
-      field(copyGrid, item[0], getPath("copy." + item[1]), {
-        onChange: function (value) { setPath("copy." + item[1], value); }
-      });
-    });
-
-    rule(container);
-    subhead(container, "Navigation labels and order");
-    objectList(container, "navigation", [
-      { key: "label", label: "Label" },
-      { key: "id", label: "Section", type: "select", options: SECTION_IDS.map(function (id) { return { value: id, label: id.charAt(0).toUpperCase() + id.slice(1) }; }) }
-    ], { id: "about", label: "About" }, { addLabel: "Add navigation link" });
-
-    rule(container);
-    subhead(container, "Show or hide sections");
-    var visibilityList = make("div", "visibility-list");
-    SECTION_IDS.forEach(function (id) {
-      field(visibilityList, id.charAt(0).toUpperCase() + id.slice(1), state.visibility[id] !== false, {
-        type: "checkbox", onChange: function (value) { setPath("visibility." + id, value); }
-      });
-    });
-    field(visibilityList, "Research statistics", state.visibility.metrics !== false, {
-      type: "checkbox", onChange: function (value) { setPath("visibility.metrics", value); }
-    });
-    container.appendChild(visibilityList);
-
-    rule(container);
-    subhead(container, "Browser tab and Google search");
-    var seo = makeFieldGrid(container);
-    field(seo, "Page title", state.pageTitle, { wide: true, onChange: function (value) { setPath("pageTitle", value); } });
-    field(seo, "Page description", state.pageDescription, { type: "textarea", wide: true, onChange: function (value) { setPath("pageDescription", value); } });
-
-    rule(container);
-    subhead(container, "Footer");
-    var footer = makeFieldGrid(container);
-    field(footer, "Footer note", state.footerNote, { type: "textarea", wide: true, onChange: function (value) { setPath("footerNote", value); } });
+    side.append(choose, file, note);
+    box.append(current, side);
+    container.appendChild(box);
   }
+
+  function renderAbout(container) {
+    subhead(container, "Biography", "Each box is one paragraph.");
+    stringList(container, "about", "Paragraph", "Add a paragraph", true);
+    [["education", "Add a degree", "Degree", "Year"],
+      ["training", "Add a training", "Training", "Year"],
+      ["appointments", "Add a position", "Position", "Dates"]
+    ].forEach(function (item) {
+      subhead(container, getPath("sectionTitles." + item[0]) || item[2]);
+      objectList(container, item[0], item[1], [
+        { key: "title", label: item[2] }, { key: "org", label: "University or organisation" },
+        { key: "year", label: item[3], help: "Leave empty to hide it." }
+      ]);
+    });
+    var headings = makeFieldGrid(moreBox(container, "Change the headings of these lists"));
+    textField(headings, "Education heading", "sectionTitles.education");
+    textField(headings, "Training heading", "sectionTitles.training");
+    textField(headings, "Positions heading", "sectionTitles.appointments");
+  }
+
+  function renderResearch(container) {
+    subhead(container, "Research topics");
+    objectList(container, "research", "Add a research topic", [
+      { key: "title", label: "Topic" }, { key: "body", label: "Description", type: "textarea" }
+    ]);
+  }
+
+  function renderFieldwork(container) {
+    container.appendChild(make("br"));
+    textField(makeFieldGrid(container), "Introduction", "fieldworkIntro", { type: "textarea" });
+    subhead(container, "Languages", "Open a group to see and change its languages.");
+    var list = makeRows(container, "languageGroups");
+    (state.languageGroups || []).forEach(function (group, index) {
+      var path = "languageGroups." + index;
+      foldRow(list, "languageGroups", index, group.label, group.items.length + " languages", function (body, setTitle) {
+        textField(makeFieldGrid(body), "Group name", path + ".label", {
+          onChange: function (value) { setPath(path + ".label", value); setTitle(value); }
+        });
+        subhead(body, "Languages in this group");
+        objectList(body, path + ".items", "Add a language", [
+          { key: "name", label: "Language" },
+          { key: "note", label: "Your work on it", type: "textarea", help: "Appears when someone points at the language with a mouse." }
+        ]);
+      });
+    });
+    addButton(container, "Add a language group", "languageGroups", { label: "", items: [] });
+  }
+
+  function renderProjects(container) {
+    subhead(container, "Your projects");
+    objectList(container, "projects", "Add a project", [
+      { key: "title", label: "Project name" }, { key: "years", label: "Years", help: "For example: 2021-2024" },
+      { key: "org", label: "Organisation or partners", type: "textarea" },
+      { key: "body", label: "Description", type: "textarea" }
+    ]);
+  }
+
+  function renderPublications(container) {
+    var add = make("button", "button button--add", "+ Add a publication");
+    add.type = "button";
+    add.addEventListener("click", function () {
+      checkpoint();
+      setPath("publications", [{ year: new Date().getFullYear(), type: "article", title: "", authors: "D. N. Dhakal", venue: "", cites: 0, featured: false, url: "" }].concat(state.publications));
+      publicationQuery = "";
+      openRows.publications = 0;
+      renderNav();
+      renderEditor();
+      $("[data-list=publications] textarea").focus();
+    });
+    container.appendChild(add);
+    var search = make("input", "search");
+    search.type = "search";
+    search.placeholder = "Find a publication by title, author or year";
+    search.value = publicationQuery;
+    search.setAttribute("aria-label", "Find a publication");
+    container.appendChild(search);
+    var holder = make("div");
+    container.appendChild(holder);
+
+    function draw() {
+      holder.textContent = "";
+      var list = makeRows(holder, "publications");
+      var found = 0;
+      state.publications.forEach(function (item, index) {
+        var words = (item.title + " " + item.authors + " " + item.year).toLowerCase();
+        if (openRows.publications !== index && words.indexOf(publicationQuery.trim().toLowerCase()) < 0) return;
+        found += 1;
+        foldRow(list, "publications", index, item.title, item.year + (item.venue ? ", " + item.venue : ""), function (body, setTitle) {
+          publicationForm(makeFieldGrid(body), "publications." + index + ".", setTitle);
+        });
+      });
+      if (!found && state.publications.length) list.appendChild(make("p", "empty-state", "No publication matches your search."));
+    }
+    search.addEventListener("input", function () {
+      publicationQuery = search.value;
+      delete openRows.publications;
+      draw();
+    });
+    draw();
+  }
+
+  function publicationForm(grid, path, setTitle) {
+    textField(grid, "Title", path + "title", {
+      type: "textarea", onChange: function (value) { setPath(path + "title", value); setTitle(value); }
+    });
+    textField(grid, "Year", path + "year", { type: "number", wide: false });
+    textField(grid, "Kind", path + "type", { type: "select", wide: false, options: [
+      { value: "book", label: "Book or dictionary" }, { value: "article", label: "Article or chapter" },
+      { value: "report", label: "Report or survey" }, { value: "conference", label: "Conference paper" }
+    ] });
+    textField(grid, "Authors", path + "authors", { help: "Write your own name as “D. N. Dhakal” and it appears in bold." });
+    textField(grid, "Published in", path + "venue", { type: "textarea", help: "Journal, publisher or conference. For example: Gipan 8(1), 17-28" });
+    textField(grid, "Link", path + "url", { type: "url", help: "Web address of the publication. Leave empty if there is none." });
+    textField(grid, "Times cited", path + "cites", { type: "number", min: 0, help: "Leave at 0 to hide it." });
+    textField(grid, "Show in the short list, before “Show all publications” is pressed", path + "featured", { type: "checkbox" });
+  }
+
+  function renderTeaching(container) {
+    container.appendChild(make("br"));
+    textField(makeFieldGrid(container), "About your teaching", "teaching", { type: "textarea" });
+    subhead(container, "Subjects you teach");
+    stringList(container, "teachingAreas", "Subject", "Add a subject");
+  }
+
+  function renderContact(container) {
+    container.appendChild(make("br"));
+    textField(makeFieldGrid(container), "Email address", "contact.email", { type: "email" });
+    subhead(container, "Postal address", "Each box is one line of the address.");
+    stringList(container, "contact.address", "Address line", "Add an address line");
+    subhead(container, "Links to your profiles");
+    objectList(container, "contact.links", "Add a link", [
+      { key: "label", label: "Name of the link", help: "For example: ResearchGate" },
+      { key: "url", label: "Web address", type: "url" }
+    ]);
+  }
+
+  function moreBox(container, title) {
+    var box = make("details", "more");
+    var inside = make("div");
+    box.append(make("summary", "", title), inside);
+    container.appendChild(box);
+    return inside;
+  }
+
+  function textFields(parent, items) {
+    var grid = makeFieldGrid(parent);
+    items.forEach(function (item) { textField(grid, item[0], item[1], { type: item[2], wide: item[2] === "textarea" }); });
+  }
+
+  function renderSettings(container) {
+    subhead(container, "Colours", "Click a colour to change it. These are used when the website is in light mode.");
+    textFields(container, [
+      ["Buttons and links", "appearance.accent", "color"], ["Buttons when pointed at", "appearance.accentHover", "color"],
+      ["Page background", "appearance.paper", "color"], ["Shaded background", "appearance.surface", "color"],
+      ["Headings", "appearance.ink", "color"], ["Text", "appearance.inkMuted", "color"],
+      ["Small text", "appearance.inkSubtle", "color"], ["Lines", "appearance.border", "color"]
+    ]);
+
+    subhead(container, "Footer");
+    textField(makeFieldGrid(container), "Text at the very bottom", "footerNote", { type: "textarea" });
+
+    subhead(container, "Menu at the top");
+    objectList(container, "navigation", "Add a menu item", [
+      { key: "label", label: "Menu text" },
+      { key: "id", label: "Goes to", type: "select", options: SECTIONS.filter(function (section) { return section.page; })
+        .map(function (section) { return { value: section.page, label: section.label }; }) }
+    ]);
+
+    subhead(container, "Google search", "What people see in Google results and on the browser tab.");
+    textField(makeFieldGrid(container), "Title", "pageTitle");
+    container.appendChild(make("br"));
+    textField(makeFieldGrid(container), "Description", "pageDescription", { type: "textarea" });
+
+    textFields(moreBox(container, "Change button texts and small labels"), [
+      ["Publications button", "copy.viewPublications"], ["Google Scholar button", "copy.heroScholar"],
+      ["Link to all publications", "copy.fullScholar"], ["Small label above publications", "copy.publicationsEyebrow"],
+      ["“Show all” button", "copy.showAll"], ["“Show selected” button", "copy.showSelected"],
+      ["Filter: all", "copy.filterAll"], ["Filter: books", "copy.filterBooks"],
+      ["Filter: articles", "copy.filterArticles"], ["Filter: reports", "copy.filterReports"],
+      ["Filter: conference papers", "copy.filterConference"], ["When nothing matches", "copy.noPublications"],
+      ["Subjects heading", "copy.areasTaught"], ["Address heading", "copy.address"],
+      ["Email heading", "copy.email"], ["Profiles heading", "copy.profiles"]
+    ]);
+
+    var backup = moreBox(container, "Save or load a copy");
+    backup.appendChild(make("p", "editor-help", "Save everything in a file on this computer. Loading the file later brings it all back, and nothing changes on the website until you publish."));
+    var buttons = make("div", "row__buttons");
+    var save = make("button", "button", "Save a copy");
+    var load = make("button", "button", "Load a copy");
+    var file = make("input");
+    save.type = load.type = "button";
+    file.type = "file";
+    file.accept = "application/json,.json";
+    file.hidden = true;
+    save.addEventListener("click", exportBackup);
+    load.addEventListener("click", function () { file.click(); });
+    file.addEventListener("change", function () { if (file.files[0]) importBackup(file.files[0]); file.value = ""; });
+    buttons.append(save, load, file);
+    backup.appendChild(buttons);
+  }
+
+  var RENDER = {
+    home: renderHome, about: renderAbout, research: renderResearch, fieldwork: renderFieldwork, projects: renderProjects,
+    publications: renderPublications, teaching: renderTeaching, contact: renderContact, settings: renderSettings
+  };
 
   function renderEditor() {
     var container = $("#editorContent");
-    container.innerHTML = "";
-    heading(container, activeSection);
-    if (activeSection === "overview") renderOverview(container);
-    else if (activeSection === "about") renderAbout(container);
-    else if (activeSection === "research") renderResearch(container);
-    else if (activeSection === "publications") renderPublications(container);
-    else if (activeSection === "teaching") renderTeaching(container);
-    else if (activeSection === "contact") renderContact(container);
-    else if (activeSection === "appearance") renderAppearance(container);
+    var pane = $("#editorPane");
+    var scroll = pane.scrollTop;
+    container.style.minHeight = container.offsetHeight + "px"; // keeps the page from jumping
+    container.textContent = "";
+    heading(container);
+    RENDER[activeSection](container);
+    container.style.minHeight = "";
+    pane.scrollTop = scroll;
   }
 
   function renderNav() {
     var nav = $("#sectionNav");
     nav.innerHTML = "";
-    SECTIONS.forEach(function (section, index) {
+    SECTIONS.forEach(function (section) {
       var button = make("button", "section-nav__item" + (section.id === activeSection ? " is-active" : ""));
       button.type = "button";
-      button.setAttribute("aria-current", section.id === activeSection ? "page" : "false");
-      button.append(make("span", "section-nav__number", String(index + 1).padStart(2, "0")), make("span", "", section.label));
-      if (section.id === "publications") button.appendChild(make("span", "section-nav__count", String((state.publications || []).length)));
-      button.addEventListener("click", function () { activeSection = section.id; renderNav(); renderEditor(); });
+      if (section.id === activeSection) button.setAttribute("aria-current", "page");
+      button.appendChild(make("span", "", section.label));
+      if (section.page && state.visibility[section.page] === false) button.appendChild(make("span", "section-nav__tag", "Hidden"));
+      button.addEventListener("click", function () { openSection(section.id, true); });
       nav.appendChild(button);
     });
   }
@@ -654,7 +687,7 @@
   }
 
   function exportBackup() {
-    download("portfolio-backup.json", JSON.stringify(state, null, 2), "application/json;charset=utf-8");
+    download("website-copy.json", JSON.stringify(state, null, 2), "application/json;charset=utf-8");
   }
 
   function importBackup(file) {
@@ -668,7 +701,7 @@
         saveDraft();
         renderAll();
       } catch (error) {
-        window.alert("That backup could not be read. Choose a portfolio JSON backup file.");
+        window.alert("That file could not be read. Choose a file you saved here with “Save a copy”.");
       }
     };
     reader.readAsText(file);
@@ -677,7 +710,7 @@
   function bindToolbar() {
     $("#publishButton").addEventListener("click", publish);
     $("#discardButton").addEventListener("click", function () {
-      if (!window.confirm("Discard all changes you have not published?")) return;
+      if (!window.confirm("Cancel every change you have not published? The website itself stays as it is.")) return;
       checkpoint();
       state = clone(original);
       saveDraft();
@@ -686,17 +719,15 @@
     $("#signOutButton").addEventListener("click", function () {
       api("DELETE", "api/session").then(function () { window.location.reload(); }, showError);
     });
-    $("#importButton").addEventListener("click", function () { $("#importFile").click(); });
-    $("#importFile").addEventListener("change", function (event) {
-      if (event.target.files && event.target.files[0]) importBackup(event.target.files[0]);
-      event.target.value = "";
-    });
-    $("#undoButton").addEventListener("click", function () {
+    $("#undoButton").addEventListener("click", undo);
+    $("#toastUndo").addEventListener("click", undo);
+    function undo() {
+      $("#toast").hidden = true;
       if (!undoStack.length) return;
       state = undoStack.pop();
       saveDraft();
       renderAll();
-    });
+    }
     Array.prototype.forEach.call(document.querySelectorAll(".preview-mode"), function (button) {
       button.addEventListener("click", function () {
         document.querySelectorAll(".preview-mode").forEach(function (item) {
@@ -709,15 +740,7 @@
     });
   }
 
-  function addBackupAction() {
-    var button = make("button", "button button--quiet", "Export backup");
-    button.type = "button";
-    button.addEventListener("click", exportBackup);
-    $(".topbar__actions").insertBefore(button, $("#discardButton"));
-  }
-
   function renderAll() {
-    activePublication = Math.max(0, Math.min(activePublication, state.publications.length - 1));
     renderNav();
     renderEditor();
     queuePreview();
@@ -776,11 +799,9 @@
       if (!started) {
         started = true;
         bindToolbar();
-        addBackupAction();
       }
       $("#login").hidden = true;
       $("#adminLayout").hidden = false;
-      $("#importButton").disabled = false;
       saveDraft();
       renderAll();
     });
@@ -806,7 +827,7 @@
       undoStack = [];
       saveDraft();
       renderEditor();
-      setStatus("Published. Updating the website…");
+      setStatus("Saved. Updating the website…");
       waitUntilLive(JSON.stringify(original), Date.now() + 2 * 60 * 1000);
     }).catch(function (error) {
       if (error.status === 409) return load();
@@ -829,7 +850,7 @@
         .then(function (isLive) {
           if (JSON.stringify(original) !== expected) return;
           if (isLive) {
-            if (!isChanged()) setStatus("Your changes are live");
+            if (!isChanged()) setStatus("Done. Your changes are on the website");
             queuePreview();
           } else if (Date.now() < deadline) waitUntilLive(expected, deadline);
           else if (!isChanged()) setStatus("Saved, but the website has not updated yet. Check it again later.", true);
@@ -838,7 +859,9 @@
   }
 
   function boot() {
-    $("#importButton").disabled = true;
+    $("#showPassword").addEventListener("change", function (event) {
+      $("#loginPassword").type = event.target.checked ? "text" : "password";
+    });
     $("#retryButton").addEventListener("click", start);
     $("#loginForm").addEventListener("submit", function (event) {
       event.preventDefault();

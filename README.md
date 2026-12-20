@@ -29,10 +29,11 @@ hosted on **Vercel**.
 
 1. Open `https://<the website address>/admin.html` and enter the password.
 2. Change anything. The preview shows the result; nobody else can see it yet.
-3. Press **Publish**. Within seconds the editor says "Your changes are live".
+3. Press **Publish to website**. Within seconds the editor says "Your changes are on the website".
 
-**Undo** steps back, **Discard changes** returns to the published website, and
-**Export backup** / **Import backup** save and load a copy of the content.
+**Undo** steps back, **Cancel all changes** returns to the published website, and
+**Colours and settings > Save or load a copy** saves
+the content as a file.
 
 ## Hosting setup (already done for the live site)
 
@@ -45,7 +46,7 @@ hosted on **Vercel**.
 Never put the password in this repository; it is public.
 
 To bring back an older version, download a copy from `history/` in the Blob store
-(Vercel > Storage > website-content), then use **Import backup** and **Publish**.
+(Vercel > Storage > website-content), then use **Colours and settings > Save or load a copy** and publish.
 
 ## Content format
 
