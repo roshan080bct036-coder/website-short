@@ -1,0 +1,8 @@
+{
+  "name": "website-short",
+  "private": true,
+  "dependencies": {
+    "@vercel/blob": "^3.0.0",
+    "@vercel/functions": "^4.0.5"
+  }
+}

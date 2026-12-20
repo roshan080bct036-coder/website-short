@@ -3,20 +3,22 @@
 A single-page academic portfolio for **Prof. Dr. Dubi Nanda Dhakal**, professor of
 linguistics at the Central Department of Linguistics, Tribhuvan University.
 
-The public page is static: no framework, no build step, no dependencies. The
-content editor at `/admin.html` uses two small serverless functions in `api/` to
-sign in and publish, so the site must be hosted on **Vercel**.
+No framework and no build step. The content editor at `/admin.html` uses small
+serverless functions in `api/` and a private Vercel Blob store, so the site must be
+hosted on **Vercel**.
 
 ```
 ├── index.html            # page structure
 ├── admin.html            # content editor with live preview
 ├── api
 │   ├── session.js         # sign in / sign out
-│   ├── content.js         # read and publish content (commits to GitHub)
-│   └── _lib.js            # shared helpers
+│   ├── content.js         # read and publish content (editor only)
+│   ├── site.js            # published content for the public page
+│   ├── photo.js           # uploaded portraits
+│   └── _lib.js, _store.js # shared helpers, storage
 ├── assets
 │   ├── css/               # styles.css (site), admin.css (editor)
-│   ├── js/data.js         # ALL CONTENT. Written by the editor.
+│   ├── js/data.js         # starting content, used until the first publish
 │   ├── js/main.js         # rendering + interactions
 │   ├── js/admin.js        # editor
 │   └── img/
@@ -27,37 +29,28 @@ sign in and publish, so the site must be hosted on **Vercel**.
 
 1. Open `https://<the website address>/admin.html` and enter the password.
 2. Change anything. The preview shows the result; nobody else can see it yet.
-3. Press **Publish**. After about a minute the editor says "Your changes are live".
+3. Press **Publish**. Within seconds the editor says "Your changes are live".
 
 **Undo** steps back, **Discard changes** returns to the published website, and
 **Export backup** / **Import backup** save and load a copy of the content.
 
-## One-time setup
+## Hosting setup (already done for the live site)
 
-1. **Vercel**: the project must be connected to this GitHub repository (Project >
-   Settings > Git), with `main` as the production branch. Every publish is a commit,
-   and Vercel redeploys on each commit.
-2. **GitHub token**: while signed in as the repository owner, go to Settings >
-   Developer settings > Fine-grained tokens > Generate new token. Choose *Only select
-   repositories* > this repository, and *Contents: Read and write*. Note the expiry
-   date: publishing stops when the token expires, until it is replaced.
-3. **Vercel environment variables** (Project > Settings > Environment Variables,
-   Production only):
-   - `ADMIN_PASSWORD`: at least 12 characters, long and not used anywhere else
-   - `GITHUB_TOKEN`: the token from step 2
-   - `GITHUB_REPO` (`owner/name`) and `GITHUB_BRANCH`: only if they differ from
-     `roshan080bct036-coder/website-short` and `main`
-4. **Redeploy** once so the variables take effect.
+- Vercel project `portfolio-1`, with the private Blob store `website-content` connected.
+- Environment variable `ADMIN_PASSWORD` (Production, at least 12 characters). Changing
+  it and redeploying signs everyone out.
+- Deploy code changes with `npx vercel deploy --prod` from this folder. Published
+  content lives in the Blob store, so deploying code does not overwrite it.
 
-Never put the password or the token in this repository; it is public.
+Never put the password in this repository; it is public.
 
-To bring back an older version, revert the matching "Update website content from the
-editor" commit on GitHub. Changing `ADMIN_PASSWORD` signs everyone out.
+To bring back an older version, download a copy from `history/` in the Blob store
+(Vercel > Storage > website-content), then use **Import backup** and **Publish**.
 
 ## Content format
 
-Everything on the page comes from `assets/js/data.js`. It can be edited by hand, but
-the part after `window.SITE =` must stay valid JSON (double quotes, no comments).
+Published content has the same format as `assets/js/data.js`. Once something has been
+published, change content in the editor: edits to `data.js` no longer show on the site.
 Each publication is one object:
 
 ```json

@@ -1,34 +1,12 @@
-/* GET: the published content.  PUT: publish new content as one Git commit.
-   The host redeploys the site when the commit lands. */
+/* GET: the published content.  PUT: publish new content. */
 "use strict";
 
 const crypto = require("crypto");
+const { dangerouslyDeleteByTag } = require("@vercel/functions");
 const lib = require("./_lib");
+const store = require("./_store");
 
-const DATA_PATH = "assets/js/data.js";
-const HEADER = "/* All website content. Written by admin.html; the part after \"window.SITE =\" must stay valid JSON. */\n";
-const PREFIX = "window.SITE = ";
 const MAX_CONTENT = 1024 * 1024;
-
-const serialize = (data) => HEADER + PREFIX + JSON.stringify(data, null, 2) + ";\n";
-
-function parse(source) {
-  try {
-    return JSON.parse(source.slice(source.indexOf(PREFIX) + PREFIX.length).trim().replace(/;$/, ""));
-  } catch (error) {
-    throw new lib.HttpError(500, "The content file (" + DATA_PATH + ") is damaged. Restore an earlier version on GitHub.");
-  }
-}
-
-async function readPublished() {
-  const ref = await lib.github("/git/ref/heads/" + lib.BRANCH);
-  const file = await lib.github("/contents/" + DATA_PATH + "?ref=" + ref.object.sha);
-  return {
-    commit: ref.object.sha,
-    version: file.sha,
-    data: parse(Buffer.from(file.content, "base64").toString("utf8"))
-  };
-}
 
 const kind = (value) => Array.isArray(value) ? "list" : value === null ? "null" : typeof value;
 
@@ -50,20 +28,20 @@ function checkShape(next, current, path) {
   }
 }
 
-/* An uploaded portrait arrives inside the content; store it as a real file. */
+/* An uploaded portrait arrives inside the content; store it separately. */
 function takePortrait(data) {
   if (typeof data.portraitUrl !== "string" || !data.portraitUrl.startsWith("data:")) return null;
   const match = data.portraitUrl.match(/^data:image\/jpeg;base64,([A-Za-z0-9+/]+=*)$/);
   if (!match) throw new lib.HttpError(400, "The portrait photo could not be read. Please choose it again.");
   const hash = crypto.createHash("sha256").update(match[1]).digest("hex").slice(0, 12);
-  data.portraitUrl = "assets/img/portrait-" + hash + ".jpg";
-  return { path: data.portraitUrl, base64: match[1] };
+  data.portraitUrl = "api/photo?id=" + hash;
+  return { id: hash, bytes: Buffer.from(match[1], "base64") };
 }
 
 module.exports = lib.route({
   GET: async function (req) {
     lib.requireSession(req);
-    const published = await readPublished();
+    const published = await store.read();
     return { version: published.version, data: published.data };
   },
 
@@ -75,33 +53,15 @@ module.exports = lib.route({
     const portrait = takePortrait(data);
     if (typeof data.name !== "string" || !data.name.trim()) throw new lib.HttpError(400, "The name cannot be empty.");
 
-    const published = await readPublished();
-    if (body.version !== published.version) {
-      throw new lib.HttpError(409, "The website was changed somewhere else since you opened the editor.");
-    }
+    const published = await store.read();
+    if (body.version !== published.version) throw new lib.HttpError(409, store.CONFLICT);
     checkShape(data, published.data, "");
-    const source = serialize(data);
-    if (Buffer.byteLength(source) > MAX_CONTENT) throw new lib.HttpError(413, "There is too much text to publish.");
-    if (source === serialize(published.data)) return { version: published.version, data: data };
+    if (Buffer.byteLength(JSON.stringify(data)) > MAX_CONTENT) throw new lib.HttpError(413, "There is too much text to publish.");
 
-    const commit = await lib.github("/git/commits/" + published.commit);
-    const blob = await lib.github("/git/blobs", { method: "POST", body: { content: source, encoding: "utf-8" } });
-    const files = [{ path: DATA_PATH, mode: "100644", type: "blob", sha: blob.sha }];
-    if (portrait) {
-      const image = await lib.github("/git/blobs", { method: "POST", body: { content: portrait.base64, encoding: "base64" } });
-      files.push({ path: portrait.path, mode: "100644", type: "blob", sha: image.sha });
-    }
-    const tree = await lib.github("/git/trees", { method: "POST", body: { base_tree: commit.tree.sha, tree: files } });
-    const created = await lib.github("/git/commits", {
-      method: "POST",
-      body: { message: "Update website content from the editor", tree: tree.sha, parents: [published.commit] }
-    });
-    try {
-      await lib.github("/git/refs/heads/" + lib.BRANCH, { method: "PATCH", body: { sha: created.sha, force: false } });
-    } catch (error) {
-      if (error.githubStatus === 422) throw new lib.HttpError(409, "The website was changed somewhere else while publishing.");
-      throw error;
-    }
-    return { version: blob.sha, data: data };
+    if (portrait) await store.writePhoto(portrait.id, portrait.bytes);
+    const version = await store.write(data, published.version);
+    // Without this the public page would keep the old copy until its cache expires.
+    await dangerouslyDeleteByTag(store.CACHE_TAG).catch((error) => console.error("Cache purge", error));
+    return { version: version, data: data };
   }
 });

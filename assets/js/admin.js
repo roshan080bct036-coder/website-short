@@ -807,7 +807,7 @@
       saveDraft();
       renderEditor();
       setStatus("Published. Updating the website…");
-      waitUntilLive(JSON.stringify(original), Date.now() + 5 * 60 * 1000);
+      waitUntilLive(JSON.stringify(original), Date.now() + 2 * 60 * 1000);
     }).catch(function (error) {
       if (error.status === 409) return load();
       showError(error);
@@ -817,13 +817,13 @@
     });
   }
 
-  // The host needs a moment to rebuild; report success only once visitors can see it.
+  // Caches need a moment to refresh; report success only once visitors can see it.
   function waitUntilLive(expected, deadline) {
     liveCheck = window.setTimeout(function () {
-      fetch("assets/js/data.js?check=" + Date.now(), { cache: "no-store" })
+      fetch("api/site", { cache: "no-store" })
         .then(function (response) { return response.text(); })
         .then(function (source) {
-          return JSON.stringify(JSON.parse(source.slice(source.indexOf("window.SITE = ") + 14).trim().replace(/;$/, ""))) === expected;
+          return source.indexOf(expected) >= 0;
         })
         .catch(function () { return false; })
         .then(function (isLive) {
@@ -834,7 +834,7 @@
           } else if (Date.now() < deadline) waitUntilLive(expected, deadline);
           else if (!isChanged()) setStatus("Saved, but the website has not updated yet. Check it again later.", true);
         });
-    }, 4000);
+    }, 1000);
   }
 
   function boot() {
