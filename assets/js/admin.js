@@ -1,7 +1,9 @@
 (function () {
   "use strict";
 
-  var STORAGE_KEY = "portfolioDraft";
+  var STORAGE_KEY = "portfolioDraft";            // read by main.js in the preview frame
+  var VERSION_KEY = "portfolioDraftVersion";     // published version the draft started from
+  var UNCHANGED = "unchanged";
   var SECTIONS = [
     { id: "overview", label: "Overview", title: "Your portfolio", description: "Update the details visitors see first, then move through each section of the site." },
     { id: "about", label: "About", title: "About and background", description: "Shape the biography, education, training, and academic appointments." },
@@ -12,9 +14,11 @@
     { id: "appearance", label: "Appearance", title: "Appearance and layout", description: "Adjust the portrait, colors, section names, navigation, and which sections are visible." }
   ];
   var SECTION_IDS = ["about", "research", "fieldwork", "projects", "publications", "teaching", "contact"];
-  var root = window.SITE || {};
-  var original = clone(root);
-  var state = loadDraft() || clone(original);
+  var original = null;   // content as currently published
+  var version = "";      // identifies the published content on the server
+  var state = null;      // content being edited
+  var started = false;
+  var liveCheck = 0;
   var activeSection = "overview";
   var activePublication = 0;
   var publicationQuery = "";
@@ -33,6 +37,7 @@
 
   function loadDraft() {
     try {
+      if (localStorage.getItem(VERSION_KEY) === UNCHANGED) return null;
       var saved = localStorage.getItem(STORAGE_KEY);
       if (!saved) return null;
       var parsed = JSON.parse(saved);
@@ -63,15 +68,29 @@
   }
 
   function saveDraft() {
-    var status = $("#saveStatus");
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-      status.classList.remove("is-error");
-      status.lastElementChild.textContent = "Saved on this device";
+      localStorage.setItem(VERSION_KEY, isChanged() ? version : UNCHANGED);
+      setStatus(isChanged() ? "Not published yet" : "No changes to publish");
     } catch (error) {
-      status.classList.add("is-error");
-      status.lastElementChild.textContent = "Storage full; export a backup";
+      setStatus("Browser storage is full; publish or export a backup", true);
     }
+    refreshToolbar();
+  }
+
+  function isChanged() { return JSON.stringify(state) !== JSON.stringify(original); }
+
+  function setStatus(text, isError) {
+    var status = $("#saveStatus");
+    status.classList.toggle("is-error", Boolean(isError));
+    status.lastElementChild.textContent = text;
+  }
+
+  function refreshToolbar() {
+    var changed = isChanged();
+    $("#publishButton").disabled = !changed;
+    $("#discardButton").disabled = !changed;
+    $("#undoButton").disabled = !undoStack.length;
     $("#adminName").textContent = state.name || "Website editor";
   }
 
@@ -79,6 +98,11 @@
     window.clearTimeout(previewTimer);
     previewTimer = window.setTimeout(function () {
       var frame = $("#sitePreview");
+      var scroll = 0;
+      try { scroll = frame.contentWindow.scrollY; } catch (error) { /* not loaded yet */ }
+      frame.onload = function () {
+        frame.contentWindow.scrollTo({ top: scroll, behavior: "instant" });
+      };
       frame.src = "index.html?draftPreview=" + Date.now();
     }, 350);
   }
@@ -104,7 +128,7 @@
       var check = document.createElement("input");
       check.type = "checkbox";
       check.checked = Boolean(value);
-      check.addEventListener("focus", checkpoint, { once: true });
+      check.addEventListener("input", checkpoint, { once: true });
       check.addEventListener("change", function () { options.onChange(check.checked); });
       checkLabel.append(check, make("span", "", label));
       wrap.appendChild(checkLabel);
@@ -137,7 +161,7 @@
     if (options.min != null) control.min = options.min;
     if (options.step != null) control.step = options.step;
     if (options.type === "color") control.setAttribute("aria-label", label);
-    control.addEventListener("focus", checkpoint, { once: true });
+    control.addEventListener("input", checkpoint, { once: true });
     control.addEventListener("input", function () {
       var next = options.type === "number" ? Number(control.value) : control.value;
       options.onChange(next);
@@ -162,8 +186,8 @@
     picker.value = /^#[0-9a-f]{6}$/i.test(text.value) ? text.value : "#000000";
     picker.setAttribute("aria-label", label + " color picker");
     text.setAttribute("aria-label", label + " hex value");
-    picker.addEventListener("focus", checkpoint, { once: true });
-    text.addEventListener("focus", checkpoint, { once: true });
+    picker.addEventListener("input", checkpoint, { once: true });
+    text.addEventListener("input", checkpoint, { once: true });
     picker.addEventListener("input", function () { text.value = picker.value; setPath(path, picker.value); });
     text.addEventListener("input", function () {
       if (/^#[0-9a-f]{6}$/i.test(text.value)) {
@@ -262,7 +286,7 @@
       control.value = value;
       if (options.multiline) control.classList.add("admin-field__textarea--long");
       control.setAttribute("aria-label", label + " " + (index + 1));
-      control.addEventListener("focus", checkpoint, { once: true });
+      control.addEventListener("input", checkpoint, { once: true });
       control.addEventListener("input", function () {
         var next = (getPath(path) || []).slice();
         next[index] = control.value;
@@ -364,9 +388,6 @@
       renderEditor();
     });
     container.appendChild(addGroup);
-    rule(container);
-    subhead(container, "Fieldwork regions");
-    stringList(container, "regions", "Region");
     rule(container);
     subhead(container, "Selected projects");
     objectList(container, "projects", [
@@ -497,7 +518,7 @@
     file.type = "file";
     file.accept = "image/*";
     file.setAttribute("aria-label", "Choose a new portrait image");
-    file.addEventListener("focus", checkpoint, { once: true });
+    file.addEventListener("input", checkpoint, { once: true });
     file.addEventListener("change", function () {
       var selected = file.files && file.files[0];
       if (!selected || !selected.type.match(/^image\//)) return;
@@ -552,7 +573,10 @@
       ["Full publications link", "fullScholar"], ["Show all publications", "showAll"],
       ["Show selected only", "showSelected"], ["All filter", "filterAll"],
       ["Books filter", "filterBooks"], ["Articles filter", "filterArticles"],
-      ["Reports filter", "filterReports"], ["Conference filter", "filterConference"]
+      ["Reports filter", "filterReports"], ["Conference filter", "filterConference"],
+      ["No matching publications", "noPublications"], ["Small label above publications", "publicationsEyebrow"],
+      ["Areas taught heading", "areasTaught"], ["Address heading", "address"],
+      ["Email heading", "email"], ["Profiles heading", "profiles"]
     ].forEach(function (item) {
       field(copyGrid, item[0], getPath("copy." + item[1]), {
         onChange: function (value) { setPath("copy." + item[1], value); }
@@ -578,6 +602,12 @@
       type: "checkbox", onChange: function (value) { setPath("visibility.metrics", value); }
     });
     container.appendChild(visibilityList);
+
+    rule(container);
+    subhead(container, "Browser tab and Google search");
+    var seo = makeFieldGrid(container);
+    field(seo, "Page title", state.pageTitle, { wide: true, onChange: function (value) { setPath("pageTitle", value); } });
+    field(seo, "Page description", state.pageDescription, { type: "textarea", wide: true, onChange: function (value) { setPath("pageDescription", value); } });
 
     rule(container);
     subhead(container, "Footer");
@@ -623,11 +653,6 @@
     URL.revokeObjectURL(url);
   }
 
-  function exportSiteData() {
-    var source = "window.SITE = " + JSON.stringify(state, null, 2) + ";\n";
-    download("data.js", source, "text/javascript;charset=utf-8");
-  }
-
   function exportBackup() {
     download("portfolio-backup.json", JSON.stringify(state, null, 2), "application/json;charset=utf-8");
   }
@@ -641,9 +666,7 @@
         checkpoint();
         state = Object.assign(clone(original), imported);
         saveDraft();
-        renderNav();
-        renderEditor();
-        queuePreview();
+        renderAll();
       } catch (error) {
         window.alert("That backup could not be read. Choose a portfolio JSON backup file.");
       }
@@ -652,7 +675,17 @@
   }
 
   function bindToolbar() {
-    $("#exportButton").addEventListener("click", exportSiteData);
+    $("#publishButton").addEventListener("click", publish);
+    $("#discardButton").addEventListener("click", function () {
+      if (!window.confirm("Discard all changes you have not published?")) return;
+      checkpoint();
+      state = clone(original);
+      saveDraft();
+      renderAll();
+    });
+    $("#signOutButton").addEventListener("click", function () {
+      api("DELETE", "api/session").then(function () { window.location.reload(); }, showError);
+    });
     $("#importButton").addEventListener("click", function () { $("#importFile").click(); });
     $("#importFile").addEventListener("change", function (event) {
       if (event.target.files && event.target.files[0]) importBackup(event.target.files[0]);
@@ -661,11 +694,8 @@
     $("#undoButton").addEventListener("click", function () {
       if (!undoStack.length) return;
       state = undoStack.pop();
-      $("#undoButton").disabled = !undoStack.length;
       saveDraft();
-      renderNav();
-      renderEditor();
-      queuePreview();
+      renderAll();
     });
     Array.prototype.forEach.call(document.querySelectorAll(".preview-mode"), function (button) {
       button.addEventListener("click", function () {
@@ -683,16 +713,148 @@
     var button = make("button", "button button--quiet", "Export backup");
     button.type = "button";
     button.addEventListener("click", exportBackup);
-    $(".topbar__actions").insertBefore(button, $("#exportButton"));
+    $(".topbar__actions").insertBefore(button, $("#discardButton"));
   }
 
-  function boot() {
-    bindToolbar();
-    addBackupAction();
-    saveDraft();
+  function renderAll() {
+    activePublication = Math.max(0, Math.min(activePublication, state.publications.length - 1));
     renderNav();
     renderEditor();
     queuePreview();
+  }
+
+  /* ------------------------------------------------- Sign in and publish */
+  function api(method, path, body) {
+    return fetch(path, {
+      method: method,
+      credentials: "same-origin",
+      headers: body ? { "Content-Type": "application/json" } : {},
+      body: body ? JSON.stringify(body) : undefined
+    }).catch(function () {
+      throw new Error("No connection. Check your internet and try again.");
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (result) {
+        if (response.ok) return result;
+        var error = new Error(result.error || (response.status === 413
+          ? "The photo is too large to publish. Choose a smaller one."
+          : "The editor service is not available on this address."));
+        error.status = response.status;
+        throw error;
+      });
+    });
+  }
+
+  function showLogin(message, askPassword) {
+    $("#login").hidden = false;
+    $("#loginMessage").textContent = message;
+    $("#loginFields").hidden = !askPassword;
+    $("#retryButton").hidden = askPassword;
+    if (askPassword) $("#loginPassword").focus();
+  }
+
+  function showError(error) {
+    if (error.status === 401) showLogin("Please sign in again. Your changes are still here.", true);
+    setStatus(error.message, true);
+  }
+
+  // Loads the published content, then puts any unpublished draft back on top.
+  function load() {
+    return api("GET", "api/content").then(function (result) {
+      var draft = started ? state : loadDraft();
+      var draftVersion = started ? version : localStorage.getItem(VERSION_KEY);
+      original = result.data;
+      version = result.version;
+      state = clone(original);
+      if (draft) {
+        draft = Object.assign(clone(original), draft);
+        var differs = JSON.stringify(draft) !== JSON.stringify(original);
+        if (differs && (draftVersion === version || window.confirm(
+          "This browser has unpublished changes, but the website has been updated since they were made.\n\n" +
+          "OK: keep editing these changes (publishing them replaces the newer update).\n" +
+          "Cancel: throw them away and start from the current website."))) state = draft;
+      }
+      if (!started) {
+        started = true;
+        bindToolbar();
+        addBackupAction();
+      }
+      $("#login").hidden = true;
+      $("#adminLayout").hidden = false;
+      $("#importButton").disabled = false;
+      saveDraft();
+      renderAll();
+    });
+  }
+
+  function start() {
+    load().catch(function (error) {
+      if (error.status === 401) showLogin("Enter your password to make changes.", true);
+      else showLogin(error.message, false);
+    });
+  }
+
+  function publish() {
+    var layout = $("#adminLayout");
+    window.clearTimeout(liveCheck);
+    layout.inert = true;
+    $(".topbar__actions").inert = true;
+    setStatus("Publishing…");
+    api("PUT", "api/content", { version: version, data: state }).then(function (result) {
+      original = result.data;
+      version = result.version;
+      state = clone(original);
+      undoStack = [];
+      saveDraft();
+      renderEditor();
+      setStatus("Published. Updating the website…");
+      waitUntilLive(JSON.stringify(original), Date.now() + 5 * 60 * 1000);
+    }).catch(function (error) {
+      if (error.status === 409) return load();
+      showError(error);
+    }).catch(showError).then(function () {
+      layout.inert = false;
+      $(".topbar__actions").inert = false;
+    });
+  }
+
+  // The host needs a moment to rebuild; report success only once visitors can see it.
+  function waitUntilLive(expected, deadline) {
+    liveCheck = window.setTimeout(function () {
+      fetch("assets/js/data.js?check=" + Date.now(), { cache: "no-store" })
+        .then(function (response) { return response.text(); })
+        .then(function (source) {
+          return JSON.stringify(JSON.parse(source.slice(source.indexOf("window.SITE = ") + 14).trim().replace(/;$/, ""))) === expected;
+        })
+        .catch(function () { return false; })
+        .then(function (isLive) {
+          if (JSON.stringify(original) !== expected) return;
+          if (isLive) {
+            if (!isChanged()) setStatus("Your changes are live");
+            queuePreview();
+          } else if (Date.now() < deadline) waitUntilLive(expected, deadline);
+          else if (!isChanged()) setStatus("Saved, but the website has not updated yet. Check it again later.", true);
+        });
+    }, 4000);
+  }
+
+  function boot() {
+    $("#importButton").disabled = true;
+    $("#retryButton").addEventListener("click", start);
+    $("#loginForm").addEventListener("submit", function (event) {
+      event.preventDefault();
+      var button = $("#loginButton");
+      button.disabled = true;
+      api("POST", "api/session", { password: $("#loginPassword").value }).then(function () {
+        $("#loginPassword").value = "";
+        return load();
+      }).catch(function (error) {
+        showLogin(error.message, true);
+      }).then(function () { button.disabled = false; });
+    });
+    window.addEventListener("beforeunload", function (event) {
+      if (started && isChanged()) event.preventDefault();
+    });
+    start();
   }
 
   if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", boot);

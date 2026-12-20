@@ -357,3 +357,16 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { scroll-behavior: auto !important; transition-duration: .01ms !important; }
 }
+
+/* ---------- Sign in ---------- */
+[hidden] { display: none !important; }
+[inert] { opacity: .6; }
+.login { position: fixed; inset: 0; z-index: 10; display: grid; place-items: center; padding: 20px; background: var(--studio-bg); }
+.login__card { width: min(360px, 100%); padding: 30px; border: 1px solid var(--studio-line); border-radius: var(--studio-radius); background: var(--studio-white); }
+.login__card h1 { margin: 0 0 8px; font: 400 30px/1.1 var(--font-display); }
+.login__card p { margin: 0 0 20px; color: var(--studio-muted); line-height: 1.5; }
+.login__card label { display: block; margin-bottom: 6px; font-size: 12px; font-weight: 600; }
+.login__card input { width: 100%; min-height: 42px; margin-bottom: 14px; padding: 9px 10px; border: 1px solid var(--studio-line-strong); border-radius: 3px; font-size: 16px; }
+.login__card .button { width: 100%; min-height: 42px; font-size: 14px; }
+.sidebar__signout { margin-top: 13px; border-width: 1px 0 0; background: none; text-align: left; cursor: pointer; }
+.topbar__actions { flex-wrap: wrap; }

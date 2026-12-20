@@ -3,49 +3,70 @@
 A single-page academic portfolio for **Prof. Dr. Dubi Nanda Dhakal**, professor of
 linguistics at the Central Department of Linguistics, Tribhuvan University.
 
-Static frontend only. No framework, no build step, no dependencies to install.
-Open `index.html` in a browser and it runs. The content editor is at `admin.html`.
+The public page is static: no framework, no build step, no dependencies. The
+content editor at `/admin.html` uses two small serverless functions in `api/` to
+sign in and publish, so the site must be hosted on **Vercel**.
 
 ```
-D:\MamaWebsite
 ├── index.html            # page structure
-├── admin.html            # visual content editor with live preview
+├── admin.html            # content editor with live preview
+├── api
+│   ├── session.js         # sign in / sign out
+│   ├── content.js         # read and publish content (commits to GitHub)
+│   └── _lib.js            # shared helpers
 ├── assets
-│   ├── css/styles.css     # portfolio styling (light + dark themes)
-│   ├── css/admin.css      # content editor styling
-│   ├── js/data.js         # ← ALL CONTENT lives here. Edit this to update the site.
-│   ├── js/main.js          # rendering + interactions
-│   ├── js/admin.js         # editor, local drafts, preview and export
-│   └── img/                # drop the portrait photo here (see img/README.txt)
+│   ├── css/               # styles.css (site), admin.css (editor)
+│   ├── js/data.js         # ALL CONTENT. Written by the editor.
+│   ├── js/main.js         # rendering + interactions
+│   ├── js/admin.js        # editor
+│   └── img/
 └── README.md
 ```
 
-## Editing content
+## Editing the website (no coding)
 
-The editor at `admin.html` lets you change portfolio content, reorder or add
-entries, manage publications, adjust section visibility and colors, and preview
-the site at desktop or mobile width. Drafts are saved in the current browser.
+1. Open `https://<the website address>/admin.html` and enter the password.
+2. Change anything. The preview shows the result; nobody else can see it yet.
+3. Press **Publish**. After about a minute the editor says "Your changes are live".
 
-This is a static website, so the editor cannot publish files to the web host. To
-publish a draft, choose **Download site data** in the editor, replace
-`assets/js/data.js` with the downloaded file, and redeploy the site. Use
-**Export backup** and **Import backup** to move a draft between browsers.
+**Undo** steps back, **Discard changes** returns to the published website, and
+**Export backup** / **Import backup** save and load a copy of the content.
 
-The editor has no account or password system. Anyone with access to the editor
-URL can change the draft in their own browser, but changes reach the public site
-only when the exported data file is deployed.
+## One-time setup
 
-Everything shown on the page comes from **`assets/js/data.js`**:
-bio, metrics, research areas, the list of languages, projects, and the full
-publications list. Each publication is one object:
+1. **Vercel**: the project must be connected to this GitHub repository (Project >
+   Settings > Git), with `main` as the production branch. Every publish is a commit,
+   and Vercel redeploys on each commit.
+2. **GitHub token**: while signed in as the repository owner, go to Settings >
+   Developer settings > Fine-grained tokens > Generate new token. Choose *Only select
+   repositories* > this repository, and *Contents: Read and write*. Note the expiry
+   date: publishing stops when the token expires, until it is replaced.
+3. **Vercel environment variables** (Project > Settings > Environment Variables,
+   Production only):
+   - `ADMIN_PASSWORD`: at least 12 characters, long and not used anywhere else
+   - `GITHUB_TOKEN`: the token from step 2
+   - `GITHUB_REPO` (`owner/name`) and `GITHUB_BRANCH`: only if they differ from
+     `roshan080bct036-coder/website-short` and `main`
+4. **Redeploy** once so the variables take effect.
 
-```js
-{ year: 2024, type: "article",
-  title: "A phylogenetic study of South-Western Tibetic",
-  authors: "D. N. Dhakal, J.-M. List and S. Roberts",
-  venue: "Journal of Language Evolution 9(1-2), 14-28",
-  cites: 6, featured: true,
-  url: "https://academic.oup.com/jole/article/9/1-2/14/7850294" }
+Never put the password or the token in this repository; it is public.
+
+To bring back an older version, revert the matching "Update website content from the
+editor" commit on GitHub. Changing `ADMIN_PASSWORD` signs everyone out.
+
+## Content format
+
+Everything on the page comes from `assets/js/data.js`. It can be edited by hand, but
+the part after `window.SITE =` must stay valid JSON (double quotes, no comments).
+Each publication is one object:
+
+```json
+{ "year": 2024, "type": "article",
+  "title": "A phylogenetic study of South-Western Tibetic",
+  "authors": "D. N. Dhakal, J.-M. List and S. Roberts",
+  "venue": "Journal of Language Evolution 9(1-2), 14-28",
+  "cites": 6, "featured": true,
+  "url": "https://academic.oup.com/jole/article/9/1-2/14/7850294" }
 ```
 
 - `type`: `"book"`, `"article"`, `"report"` or `"conference"` (drives the filter tabs)
@@ -57,29 +78,11 @@ Writing the author string as `D. N. Dhakal` makes that name bold automatically.
 
 ## Things to confirm before publishing
 
-These are marked with `TODO` comments in `assets/js/data.js`:
-
 1. **Email address** - currently `dubinanda.dhakal@fohss.tu.edu.np`. Verify the
    current institutional address.
 2. **Devanagari name** - currently `दुबिनन्द ढकाल` in the hero. Adjust the spelling
    if a different form is preferred, or set `nameDevanagari: ""` to hide it.
 3. Skim the publications list against Google Scholar and add DOIs where wanted.
-
-The portrait photo (`assets/img/dubi-nanda-dhakal.jpg`) is in place. To swap it,
-replace that file with another square or portrait JPG of the same name.
-
-## Deploying
-
-Any static host works. Drag the folder onto **Netlify Drop**, or:
-
-**GitHub Pages**
-```bash
-git init && git add . && git commit -m "Portfolio site"
-git branch -M main
-git remote add origin <your-repo-url>
-git push -u origin main
-```
-Then enable Pages on the `main` branch in the repository settings.
 
 ## Optional: self-host the fonts
 

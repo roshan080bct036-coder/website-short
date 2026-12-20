@@ -7,7 +7,9 @@
   "use strict";
 
   var S = window.SITE || {};
-  try {
+  // Unpublished edits are shown only inside the editor's preview frame.
+  var isPreview = /[?&]draftPreview=/.test(window.location.search);
+  if (isPreview) try {
     var savedDraft = localStorage.getItem("portfolioDraft");
     if (savedDraft) {
       var parsedDraft = JSON.parse(savedDraft);
@@ -78,16 +80,29 @@
       if (heading && titles[key]) heading.textContent = titles[key];
     });
 
+    var copy = S.copy || {};
+    var copyMap = {
+      publicationsEyebrow: "#pubEyebrow", areasTaught: "#areasHeading",
+      address: "#addressHeading", email: "#emailHeading", profiles: "#profilesHeading"
+    };
+    Object.keys(copyMap).forEach(function (key) {
+      if ($(copyMap[key]) && copy[key]) $(copyMap[key]).textContent = copy[key];
+    });
+    if (S.pageTitle) document.title = S.pageTitle;
+    if (S.pageDescription) $('meta[name="description"]').setAttribute("content", S.pageDescription);
+    if (S.name) $("#portraitImg").alt = "Portrait of " + S.name;
+
     var appearance = S.appearance || {};
-    var root = document.documentElement;
     var variables = {
       accent: "--accent", accentHover: "--accent-2", paper: "--paper",
       surface: "--surface-2", ink: "--ink", inkMuted: "--ink-2",
       inkSubtle: "--ink-3", border: "--line"
     };
-    Object.keys(variables).forEach(function (key) {
-      if (appearance[key]) root.style.setProperty(variables[key], appearance[key]);
-    });
+    // A plain :root rule, so the dark theme's more specific rules still win.
+    var rules = Object.keys(variables).filter(function (key) {
+      return /^#[0-9a-f]{6}$/i.test(appearance[key] || "");
+    }).map(function (key) { return variables[key] + ":" + appearance[key]; });
+    document.head.appendChild(el("style", { text: ":root{" + rules.join(";") + "}" }));
 
     var visibility = S.visibility || {};
     Object.keys(visibility).forEach(function (key) {
@@ -125,7 +140,7 @@
     if (!list || !S.metrics) return;
     S.metrics.forEach(function (m) {
       var li = el("li");
-      li.appendChild(el("span", { class: "metric__value" }, m.value));
+      li.appendChild(el("span", { class: "metric__value", text: m.value }));
       li.appendChild(el("span", { class: "metric__label", text: m.label }));
       list.appendChild(li);
     });
@@ -491,7 +506,7 @@
   }
 
   function initReveal() {
-    if (prefersReduced() || !("IntersectionObserver" in window)) return;
+    if (isPreview || prefersReduced() || !("IntersectionObserver" in window)) return;
     var targets = $$([
       ".hero__text", ".hero__aside", ".metrics", ".section__head",
       ".about__prose", ".about__meta", ".research__item", ".lang-group",
