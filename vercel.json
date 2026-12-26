@@ -1,6 +1,9 @@
 {
   "$schema": "https://openapi.vercel.sh/vercel.json",
   "regions": ["bom1"],
+  "redirects": [
+    { "source": "/assets/img/dubi-nanda-dhakal.jpg", "destination": "/assets/img/dubi-nanda-dhakal.png", "permanent": false }
+  ],
   "functions": {
     "api/*.js": { "includeFiles": "assets/js/data.js" }
   }

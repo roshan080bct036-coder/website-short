@@ -4,7 +4,7 @@ window.SITE = {
   "nameDevanagari": "दुबिनन्द ढकाल",
   "role": "Documentary and descriptive linguist",
   "tagline": "I have spent two decades documenting the lesser-described Indo-Aryan and Tibeto-Burman languages of Nepal and the Himalaya.",
-  "portraitUrl": "assets/img/dubi-nanda-dhakal.jpg",
+  "portraitUrl": "assets/img/dubi-nanda-dhakal.png",
   "navigation": [
     {
       "id": "about",
